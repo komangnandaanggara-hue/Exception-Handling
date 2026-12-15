@@ -1,3 +1,4 @@
+from abc import ABC, abstractmethod
 from exceptions import (
     DataTidakValidError,
     KursiTidakDitemukanError,
@@ -7,7 +8,7 @@ from exceptions import (
 
 
 class FasilitasMixin:
-    """Mixin: menambah kemampuan menampilkan fasilitas."""
+    """Mixin: menambah kemampuan menampilkan fasilitas bus."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -17,6 +18,54 @@ class FasilitasMixin:
         return ", ".join(self._fasilitas)
 
 
+# =============================================================================
+# ABSTRAKSI & POLIMORFISME METODE PEMBAYARAN
+# =============================================================================
+class Pembayaran(ABC):
+    """Abstract Base Class untuk berbagai metode pembayaran tiket."""
+
+    def __init__(self, metode: str):
+        self.__metode = metode
+
+    @property
+    def metode(self) -> str:
+        return self.__metode
+
+    @abstractmethod
+    def hitung_biaya_admin(self, subtotal: int) -> int:
+        """Menghitung biaya administrasi sesuai metode pembayaran."""
+
+    def total_akhir(self, subtotal: int) -> int:
+        return subtotal + self.hitung_biaya_admin(subtotal)
+
+
+class PembayaranTunai(Pembayaran):
+    def __init__(self):
+        super().__init__("Tunai (Loket)")
+
+    def hitung_biaya_admin(self, subtotal: int) -> int:
+        return 0
+
+
+class TransferBank(Pembayaran):
+    def __init__(self):
+        super().__init__("Transfer Bank")
+
+    def hitung_biaya_admin(self, subtotal: int) -> int:
+        return 2500
+
+
+class PembayaranQRIS(Pembayaran):
+    def __init__(self):
+        super().__init__("QRIS Instant")
+
+    def hitung_biaya_admin(self, subtotal: int) -> int:
+        return int(subtotal * 0.007)
+
+
+# =============================================================================
+# HIERARKI ARMADA BUS (INHERITANCE & POLYMORPHISM)
+# =============================================================================
 class Bus:
     jumlah_bus = 0
 
@@ -28,7 +77,7 @@ class Bus:
         if (kursi_kiri + kursi_kanan) > 8:
             raise DataTidakValidError("Total kursi per baris maksimal 8 (A-H)")
 
-        self.__plat_nomor = plat_nomor.strip()
+        self.__plat_nomor = plat_nomor.strip().upper()
         self._baris = baris
         self._kursi_kiri = kursi_kiri
         self._kursi_kanan = kursi_kanan
@@ -79,6 +128,9 @@ class BusEkonomi(Bus):
         return f"Ekonomi 2-3 | {super().info_konfigurasi()}"
 
 
+# =============================================================================
+# MODEL KURSI, RUTE, PENUMPANG, PEMESANAN, DAN JADWAL
+# =============================================================================
 class Kursi:
     def __init__(self, label):
         self.__label = label
@@ -106,15 +158,17 @@ class Kursi:
 
 class Rute:
     def __init__(self, asal, tujuan, jarak_km, tarif_dasar):
-        if not asal or not tujuan:
+        if not asal or not asal.strip() or not tujuan or not tujuan.strip():
             raise DataTidakValidError("Kota asal dan tujuan tidak boleh kosong")
+        if asal.strip().lower() == tujuan.strip().lower():
+            raise DataTidakValidError("Kota asal dan tujuan tidak boleh sama")
         if jarak_km <= 0:
             raise DataTidakValidError("Jarak tempuh harus lebih dari 0 km")
 
-        self.asal = asal
-        self.tujuan = tujuan
+        self.asal = asal.strip().title()
+        self.tujuan = tujuan.strip().title()
         self.jarak_km = jarak_km
-        self.tarif_dasar = tarif_dasar  # memanggil setter
+        self.tarif_dasar = tarif_dasar
 
     @property
     def tarif_dasar(self):
@@ -134,8 +188,8 @@ class Penumpang:
     def __init__(self, nama, no_hp):
         if not nama or not nama.strip():
             raise DataTidakValidError("Nama penumpang tidak boleh kosong")
-        self._nama = nama.strip()
-        self.no_hp = no_hp  # memanggil setter
+        self._nama = nama.strip().title()
+        self.no_hp = no_hp
 
     @property
     def nama(self):
@@ -184,13 +238,25 @@ class Penumpang:
 class Pemesanan:
     jumlah_pemesanan = 0
 
-    def __init__(self, penumpang, jadwal, daftar_kursi):
+    def __init__(
+        self,
+        penumpang,
+        jadwal,
+        daftar_kursi,
+        diskon: int = 0,
+        metode_bayar: str = "Tunai (Loket)",
+        biaya_admin: int = 0,
+    ):
         Pemesanan.jumlah_pemesanan += 1
-        self.__kode = f"PSN{Pemesanan.jumlah_pemesanan:03d}"
+        self.__kode = f"P{Pemesanan.jumlah_pemesanan}"
         self._penumpang = penumpang
         self._jadwal = jadwal
         self._daftar_kursi = daftar_kursi
-        self.__total = jadwal.harga_per_kursi * len(daftar_kursi)
+        self._subtotal = jadwal.harga_per_kursi * len(daftar_kursi)
+        self._diskon = diskon
+        self._metode_bayar = metode_bayar
+        self._biaya_admin = biaya_admin
+        self.__total = max(0, self._subtotal - diskon + biaya_admin)
 
     @property
     def kode(self):
@@ -210,7 +276,9 @@ class Pemesanan:
 
 class Jadwal:
     def __init__(self, kode, rute, bus, tanggal, jam):
-        self.__kode = kode
+        if not kode or not kode.strip():
+            raise DataTidakValidError("Kode jadwal tidak boleh kosong")
+        self.__kode = kode.strip().upper()
         self._rute = rute
         self._bus = bus
         self._tanggal = tanggal
@@ -234,7 +302,7 @@ class Jadwal:
                 return k
         return None
 
-    def pesan(self, penumpang, daftar_label):
+    def pesan(self, penumpang, daftar_label, diskon: int = 0, pembayaran: Pembayaran = None):
         if not daftar_label:
             raise PemesananTidakValidError("Daftar kursi yang dipesan tidak boleh kosong")
         if len(set(daftar_label)) != len(daftar_label):
@@ -251,9 +319,56 @@ class Jadwal:
                 raise KursiSudahDipesanError(f"Kursi '{label}' sudah dipesan")
             dipilih.append(kursi)
 
+        subtotal = self.harga_per_kursi * len(dipilih)
+        setelah_diskon = max(0, subtotal - diskon)
+
+        if pembayaran is not None:
+            metode_bayar = pembayaran.metode
+            biaya_admin = pembayaran.hitung_biaya_admin(setelah_diskon)
+        else:
+            metode_bayar = "Tunai (Loket)"
+            biaya_admin = 0
+
         for kursi in dipilih:
             kursi.pesan()
-        return Pemesanan(penumpang, self, dipilih)
+
+        return Pemesanan(
+            penumpang,
+            self,
+            dipilih,
+            diskon=diskon,
+            metode_bayar=metode_bayar,
+            biaya_admin=biaya_admin,
+        )
+
+    def pindah_kursi(self, pesanan: Pemesanan, daftar_label_baru: list):
+        """Memindahkan kursi pesanan pada jadwal yang sama secara atomik."""
+        if not daftar_label_baru:
+            raise PemesananTidakValidError("Daftar kursi baru tidak boleh kosong")
+        if len(set(daftar_label_baru)) != len(daftar_label_baru):
+            raise PemesananTidakValidError("Nomor kursi baru tidak boleh duplikat")
+        if len(daftar_label_baru) != len(pesanan._daftar_kursi):
+            raise PemesananTidakValidError(
+                f"Jumlah kursi baru harus sama dengan jumlah tiket awal ({len(pesanan._daftar_kursi)} kursi)"
+            )
+
+        kursi_lama_set = set(pesanan._daftar_kursi)
+        dipilih_baru = []
+
+        for label in daftar_label_baru:
+            kursi = self.__cari_kursi(label)
+            if kursi is None:
+                raise KursiTidakDitemukanError(f"Kursi '{label}' tidak ditemukan pada bus ini")
+            if kursi.dipesan and kursi not in kursi_lama_set:
+                raise KursiSudahDipesanError(f"Kursi '{label}' sudah dipesan penumpang lain")
+            dipilih_baru.append(kursi)
+
+        for kursi_lama in pesanan._daftar_kursi:
+            kursi_lama.batalkan()
+        for kursi_baru in dipilih_baru:
+            kursi_baru.pesan()
+
+        pesanan._daftar_kursi = dipilih_baru
 
     def __str__(self):
         return (
