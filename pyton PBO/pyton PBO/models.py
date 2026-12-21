@@ -375,3 +375,4 @@ class Jadwal:
             f"{self.__kode} | {self._rute} | {self._tanggal} {self._jam} | "
             f"Rp{self.harga_per_kursi:,}/kursi"
         )
+
